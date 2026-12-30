@@ -1,0 +1,74 @@
+namespace rill
+
+priv fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+priv fn arg(i: u64) -> str needs { std.sys.Env } { std.sys.Env.arg(i) ?? "" }
+
+priv fn clip(s: str, n: u64) -> str {
+    if s.len() <= n { return s.clone() }
+    s[0..std.text.floor_char_boundary(s, n)].clone()
+}
+
+priv fn show_line(s: str) needs { std.sys.Stdio } {
+    let clean = std.text.replace(s, "\x1b", "?")
+    std.sys.Stdio.write_out("$clean\n") catch { _ => return }
+}
+
+priv fn ask(s: str) -> str needs { std.sys.Stdio } {
+    if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { return "" }
+    std.sys.Stdio.write_out(s) catch { _ => return "" }
+    let b = std.bytes.Bytes.with_capacity(8192)
+    if (std.sys.Stdio.read_in(mut b) ?? 0) == 0 { return "/quit" }
+    (b.to_str() ?? "").trim().clone()
+}
+
+priv fn get_file(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
+priv fn save(p: str, s: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.write_text(p, s)?; true } catch { _ => false }
+}
+
+priv fn command(program: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    let path = env("PATH")
+    let vars: Vec<str> = ["PATH=$path", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0"]
+    cmd.env = .Some(vars)
+    cmd.timeout_ns = 120000000000
+    cmd
+}
+
+priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
+    let out = std.sys.Process.run(command(program, args)) catch { _ => return "" }
+    out.stdout.clone()
+}
+
+priv fn success(program: str, args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env } {
+    let out = std.sys.Process.run_status(command(program, args)) catch { _ => return false }
+    if out.status is .Code(c) { return c == 0 && !out.timed_out }
+    false
+}
+
+priv fn val(v: std.json.Value, k: str) -> std.json.Value { v.get(k) ?? std.json.Value.Null }
+priv fn json(s: str) -> std.json.Value { std.json.decode<std.json.Value>(s) ?? std.json.Value.Null }
+
+priv fn field(v: std.json.Value, k: str) -> str {
+    let x = val(v, k)
+    if x is .Str(s) { return s.clone() }
+    ""
+}
+
+priv fn number(v: std.json.Value, k: str) -> u64 {
+    let x = val(v, k)
+    if x is .Number(n) { return std.num.parse_u64(n.text) ?? 0 }
+    0
+}
+
+priv fn first(v: std.json.Value) -> std.json.Value { v.at(0) ?? std.json.Value.Null }
+priv fn quote_json(s: str) -> str { std.json.encode(s) }
+
+priv fn valid_name(s: str) -> bool {
+    if s.len() == 0 || s.len() > 100 { return false }
+    for b in std.bytes.of_str(s) {
+        if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_') { return false }
+    }
+    true
+}
