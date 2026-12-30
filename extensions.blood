@@ -25,12 +25,12 @@ priv fn plugin_ok(p: Plugin) -> bool {
 }
 
 // User pins the publisher key outside the checkout. Verify a private copy of the exact bytes parsed.
-priv fn signed_plugin(dir: str) -> Option<Plugin> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn signed_plugin(dir: str) -> Option<Plugin> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let root = config_root()
     let raw = get_file("$root/plugin.json")
     if raw.len() == 0 || raw.len() > 65536 || !save("$dir/manifest",raw) { return .None }
     if !success("openssl", ["dgst","-sha256","-verify","$root/publisher.pem","-signature","$root/plugin.sig","$dir/manifest"]) { return .None }
-    let p = std.json.decode<Plugin>(raw) catch { _ => return .None }
+    let .Ok(p) = (try std.json.decode<Plugin>(raw)) else { return .None }
     if !plugin_ok(p) { return .None }
     .Some(p)
 }
@@ -42,7 +42,7 @@ priv fn rpc(method: str, id: u64, params: str, modern: bool) -> str {
 }
 
 priv fn rpc_read(mut child: std.sys.IoChild, request: str, id: u64) -> std.json.Value {
-    std.sys.IoChild.write_all(mut child, request) catch { _ => return .Null }
+    if !(try std.sys.IoChild.write_all(mut child, request)).is_ok() { return .Null }
     let bytes = std.bytes.Bytes.with_capacity(4096)
     let pos: u64 = 0
     while bytes.len() < 1048576 {
@@ -60,7 +60,7 @@ priv fn rpc_read(mut child: std.sys.IoChild, request: str, id: u64) -> std.json.
 }
 
 priv fn rpc_stdio(p: Plugin, request: str) -> std.json.Value needs { std.sys.Process, std.sys.Env } {
-    let child = spawn_piped(command(p.target,p.args)) catch { _ => return .Null }
+    let .Ok(child) = (try spawn_piped(command(p.target,p.args))) else { return .Null }
     if p.protocol != "2026-07-28" {
         let init = rpc("initialize",1,"\"protocolVersion\":${quote_json(p.protocol)},\"capabilities\":{},\"clientInfo\":{\"name\":\"rill\",\"version\":\"0.2.0\"}",false)
         let hello = rpc_read(mut child,init,1)
@@ -68,8 +68,9 @@ priv fn rpc_stdio(p: Plugin, request: str) -> std.json.Value needs { std.sys.Pro
             std.sys.IoChild.abort(move child)
             return .Null
         }
-        std.sys.IoChild.write_all(mut child,"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n") catch {
-            _ => { std.sys.IoChild.abort(move child); return .Null }
+        if !(try std.sys.IoChild.write_all(mut child,"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")).is_ok() {
+        std.sys.IoChild.abort(move child)
+        return .Null
         }
     }
     let result = rpc_read(mut child,request,2)
@@ -87,7 +88,7 @@ priv fn remote_result(s: str) -> std.json.Value {
     .Null
 }
 
-priv fn mcp(p: Plugin, name: str, args: std.json.Value, list: bool) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn mcp(p: Plugin, name: str, args: std.json.Value, list: bool) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     if !list && (!p.tools.contains(name) || !(args is .Object)) { return "Denied by plugin policy" }
     let method = if list { "tools/list" } else { "tools/call" }
     let params = if list { "" } else { "\"name\":${quote_json(name)},\"arguments\":${std.json.encode(args)}" }
@@ -111,7 +112,7 @@ priv fn mcp(p: Plugin, name: str, args: std.json.Value, list: bool) -> str needs
 @derive(Copy)
 enum Event { BeforeRun, BeforeApply, AfterApply }
 
-priv fn hook(plugin: Option<Plugin>, event: Event) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn hook(plugin: Option<Plugin>, event: Event) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     let name = match event { .BeforeRun => "before_run", .BeforeApply => "before_apply", .AfterApply => "after_apply" }
     if plugin is .Some(p) && p.hooks.contains(name) {
         let result = mcp(p,name,json("{}"),false)

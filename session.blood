@@ -25,7 +25,7 @@ priv fn event(mut s: Session, role: str, detail: str) needs { std.sys.Clock, std
 
 priv fn checkpoint(dir: str, s: Session) -> bool needs { std.sys.Fs } {
     let raw = std.json.encode(s)
-    try { std.sys.Fs.write_atomic("$dir/session.json",raw)?; true } catch { _ => false }
+    (try std.sys.Fs.write_atomic("$dir/session.json",raw)).is_ok()
 }
 
 priv fn compact(s: str, cap: u64) -> str {
@@ -126,7 +126,7 @@ priv fn agent(mut s: Session, paths: Vec<str>, dir: str, role: str, plugin: Opti
 
 priv fn worker(dir: str, role: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
     if role != "planner" && role != "scout" { return 2 }
-    let s = std.json.decode<Session>(get_file("$dir/input")) catch { _ => return 2 }
+    let .Ok(s) = (try std.json.decode<Session>(get_file("$dir/input"))) else { return 2 }
     s.events = ""
     s.readonly = true
     s.budget = s.budget / 4
@@ -135,9 +135,9 @@ priv fn worker(dir: str, role: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std
     if ok { 0 } else { 1 }
 }
 
-priv fn discover(mut s: Session, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn discover(mut s: Session, dir: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock } {
     if !save("$dir/input",std.json.encode(s)) { return false }
-    let exe = std.sys.Process.self_path() catch { _ => return false }
+    let .Ok(exe) = (try std.sys.Process.self_path()) else { return false }
     let cmds: Vec<std.sys.Command> = []
     let roles: Vec<str> = ["scout","planner"]
     for role in roles {
@@ -147,10 +147,10 @@ priv fn discover(mut s: Session, dir: str) -> bool needs { std.sys.Fs, std.sys.S
         cmds.push(cmd)
     }
     event(mut s,"team","parallel scout + planner")
-    let results = std.sys.run_batch(cmds,2) catch { _ => return false }
+    let .Ok(results) = (try std.sys.run_batch(cmds,2)) else { return false }
     for i: u64 in 0..2 {
         show_line(results[i].stdout)
-        let sub = std.json.decode<Session>(get_file("$dir/${roles[i]}")) catch { _ => return false }
+        let .Ok(sub) = (try std.json.decode<Session>(get_file("$dir/${roles[i]}"))) else { return false }
         s.tokens += sub.tokens
         s.spent += sub.spent
         s.events.push(sub.events)

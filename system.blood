@@ -10,12 +10,12 @@ priv fn clip(s: str, n: u64) -> str {
 
 priv fn show_line(s: str) needs { std.sys.Stdio } {
     let clean = std.text.replace(s, "\x1b", "?")
-    std.sys.Stdio.write_out("$clean\n") catch { _ => return }
+    if !(try std.sys.Stdio.write_out("$clean\n")).is_ok() { return }
 }
 
 priv fn ask(s: str) -> str needs { std.sys.Stdio } {
     if !std.sys.Stdio.is_tty(0) || !std.sys.Stdio.is_tty(1) { return "" }
-    std.sys.Stdio.write_out(s) catch { _ => return "" }
+    if !(try std.sys.Stdio.write_out(s)).is_ok() { return "" }
     let b = std.bytes.Bytes.with_capacity(8192)
     if (std.sys.Stdio.read_in(mut b) ?? 0) == 0 { return "/quit" }
     (b.to_str() ?? "").trim().clone()
@@ -23,7 +23,7 @@ priv fn ask(s: str) -> str needs { std.sys.Stdio } {
 
 priv fn get_file(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) ?? "" }
 priv fn save(p: str, s: str) -> bool needs { std.sys.Fs } {
-    try { std.sys.write_text(p, s)?; true } catch { _ => false }
+    (try std.sys.write_text(p, s)).is_ok()
 }
 
 priv fn command(program: str, args: Vec<str>) -> std.sys.Command needs { std.sys.Env } {
@@ -37,12 +37,13 @@ priv fn command(program: str, args: Vec<str>) -> std.sys.Command needs { std.sys
 }
 
 priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
-    let out = std.sys.Process.run(command(program, args)) catch { _ => return "" }
+    let result: Option<std.sys.Output> = try std.sys.Process.run(command(program, args))
+    let .Some(out) = result else { return "" }
     out.stdout.clone()
 }
 
 priv fn success(program: str, args: Vec<str>) -> bool needs { std.sys.Process, std.sys.Env } {
-    let out = std.sys.Process.run_status(command(program, args)) catch { _ => return false }
+    let .Ok(out) = (try std.sys.Process.run_status(command(program, args))) else { return false }
     if out.status is .Code(c) { return c == 0 && !out.timed_out }
     false
 }
