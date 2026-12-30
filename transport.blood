@@ -1,0 +1,144 @@
+namespace rill
+
+struct Reply {
+    text: str = ""
+    http: u64 = 0
+    input: u64 = 0
+    output: u64 = 0
+    complete: bool = false
+    stopped: bool = false
+}
+
+priv fn endpoint_ok(url: str) -> bool {
+    if url.contains("@") || url.contains("\n") || url.contains("\r") || url.contains("\\") { return false }
+    if url.starts_with("https://") { return true }
+    for prefix in ["http://localhost:", "http://127.0.0.1:", "http://[::1]:"] {
+        if url.starts_with(prefix) {
+            let port = std.text.split(url[prefix.len()..url.len()].clone(), "/")
+            return (std.num.parse_u64(port[0]) ?? 0) > 0
+        }
+    }
+    false
+}
+
+priv fn usage(mut r: Reply, u: std.json.Value) {
+    let n = number(u, "input_tokens") + number(u, "prompt_tokens")
+    let m = number(u, "output_tokens") + number(u, "completion_tokens")
+    if n > 0 { r.input = n }
+    if m > 0 { r.output = m }
+}
+
+priv fn frame(mut r: Reply, raw: str, live: bool) needs { std.sys.Stdio } {
+    if raw.starts_with("RILL_STATUS=") { r.http = std.num.parse_u64(raw[12..raw.len()]) ?? 0; return }
+    let data = std.text.strip_prefix(raw, "data:") ?? raw.clone()
+    if data.trim() == "[DONE]" { r.complete = true; return }
+    if !data.trim().starts_with("{") { return }
+    let obj = json(data)
+    let kind = field(obj, "type")
+    let delta = val(obj, "delta")
+    let choice = first(val(obj, "choices"))
+    let part = ""
+    usage(mut r, val(obj, "usage"))
+    if kind == "response.output_text.delta" { part = field(obj, "delta") }
+    if kind == "response.completed" {
+        r.complete = true
+        usage(mut r, val(val(obj, "response"), "usage"))
+    }
+    if kind == "message_start" { usage(mut r, val(val(obj, "message"), "usage")) }
+    if kind == "content_block_delta" { part = field(delta, "text") }
+    if kind == "message_stop" { r.complete = true }
+    if kind == "error" || kind == "response.failed" || kind == "response.incomplete" ||
+        field(delta, "stop_reason") == "max_tokens" || field(choice, "finish_reason") == "length" { r.stopped = true }
+    if choice is .Object {
+        part = field(val(choice, "delta"), "content")
+        if val(choice, "message") is .Object {
+            part = field(val(choice, "message"), "content")
+            r.complete = true
+        }
+    }
+    if part != "" {
+        r.text.push(part)
+        if live { std.sys.Stdio.write_out(std.text.replace(part, "\x1b", "?")) catch { _ => return } }
+    }
+}
+
+// Parse only complete lines. An incomplete UTF-8 scalar stays in the pending byte buffer.
+priv fn drain(mut r: Reply, bytes: std.bytes.Bytes, start: u64, live: bool) -> u64 needs { std.sys.Stdio } {
+    let at = start
+    for i in start..bytes.len() {
+        if bytes.view_of()[i] == 10 {
+            let line = bytes.to_str_range(at, i) ?? ""
+            frame(mut r, line.trim(), live)
+            at = i + 1
+        }
+    }
+    at
+}
+
+priv fn spawn_piped(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true
+    })?
+}
+
+priv fn exchange(cmd: std.sys.Command, input: str, cancel: str, live: bool, plain: bool) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let child = spawn_piped(cmd) catch { _ => return Reply {} }
+    std.sys.IoChild.write_all(mut child, input) catch {
+        _ => { std.sys.IoChild.abort(move child); return Reply {} }
+    }
+    std.sys.IoChild.close_stdin(mut child)
+    let bytes = std.bytes.Bytes.with_capacity(16384)
+    let reply = Reply {}
+    let at: u64 = 0
+    loop {
+        let n = std.sys.IoChild.read_stdout_within(mut child, mut bytes, 45000000000) catch {
+            _ => { std.sys.IoChild.abort(move child); return Reply {} }
+        }
+        if n == 0 { break }
+        if bytes.len() > 8388608 || (cancel != "" && (std.sys.Fs.exists(cancel) ?? false)) {
+            std.sys.IoChild.abort(move child)
+            return Reply { stopped: true }
+        }
+        if !plain { at = drain(mut reply, bytes, at, live) }
+    }
+    let status = std.sys.IoChild.close_exit(move child) catch { _ => return Reply {} }
+    if status is .Code(c) && c == 0 {
+        if plain { reply.text = bytes.to_str() ?? "" }
+        return reply
+    }
+    Reply {}
+}
+
+priv fn post(url: str, headers: Vec<str>, payload: str, cancel: str, live: bool, plain: bool) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    if !endpoint_ok(url) { return Reply {} }
+    let input = "header = \"Content-Type: application/json\"\n"
+    for h in headers {
+        if h.contains("\r") || h.contains("\n") { return Reply {} }
+        input.push("header = ${quote_json(h)}\n")
+    }
+    input.push("data-binary = ${quote_json(payload)}\n")
+    let args: Vec<str> = ["-q", "-sN", "-g", "--max-time", "120", "--connect-timeout", "12", "-K", "-"]
+    if plain { args.push("-i") } else { args.push("-w"); args.push("\nRILL_STATUS=%{http_code}\n") }
+    args.push("--")
+    args.push(url.clone())
+    exchange(command("curl", args), input, cancel, live, plain)
+}
+
+test "fragmented UTF-8 is held until a complete event" { provide { std.sys.Stdio.Null } {
+    let r = Reply {}
+    let b = std.bytes.Bytes.new()
+    b.push_str("data: {\"type\":\"response.output_text.delta\",\"delta\":\"")
+    b.push_byte(0xc3)
+    assert drain(mut r, b, 0, false) == 0
+    b.push_byte(0xa9)
+    b.push_str("\"}\n")
+    assert drain(mut r, b, 0, false) == b.len()
+    assert r.text == "é"
+    }
+}
+
+test "plain HTTP stays on loopback" {
+    assert endpoint_ok("http://127.0.0.1:8000/v1")
+    assert !endpoint_ok("http://127.0.0.1:8000@example.org")
+    assert !endpoint_ok("http://example.org")
+}
