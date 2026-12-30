@@ -1,0 +1,11 @@
+# Delivery ledger
+
+Each branch has an acceptance check. Inspect its commits with `git log --graph --oneline --all`.
+
+| Branch | Acceptance | Status |
+| --- | --- | --- |
+| feat/engine | Blood handles role plans, turn limits, provider payloads and tool decisions | Planned |
+| feat/code-mode | Process generated JS in QuickJS, constrain reads and preview edits | Planned |
+| feat/terminal | Parallel discovery, coding loop, independent review, trace replay | Planned |
+| feat/extensions | User-selected skills and approved plugin calls | Planned |
+| test/release | Local provider fixtures, negative tests, quickstart | Planned |

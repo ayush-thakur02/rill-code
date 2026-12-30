@@ -1,0 +1,22 @@
+{
+  "name": "rill-code",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "bin": {
+    "rill": "host/cli.mjs"
+  },
+  "scripts": {
+    "build": "mkdir -p bin && blood build rill.main -o bin/rill-core",
+    "test": "blood test --engine vm && npm run build && node --test tests/*.test.mjs",
+    "demo": "node host/cli.mjs --demo"
+  },
+  "dependencies": {
+    "diff": "10.0.1",
+    "quickjs-emscripten": "0.32.0",
+    "yaml": "2.9.1"
+  }
+}
