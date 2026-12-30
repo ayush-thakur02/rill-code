@@ -1,0 +1,130 @@
+namespace rill
+
+@derive(std.Json)
+struct Plugin {
+    name: str
+    transport: str
+    target: str
+    args: Vec<str>
+    protocol: str
+    tools: Vec<str>
+    hooks: Vec<str>
+}
+
+priv fn config_root() -> str needs { std.sys.Env } { "${env("HOME")}/.config/rill" }
+
+priv fn plugin_ok(p: Plugin) -> bool {
+    if !valid_name(p.name) || p.tools.len() > 50 { return false }
+    if p.protocol != "2026-07-28" && p.protocol != "2025-11-25" && p.protocol != "2025-06-18" { return false }
+    if p.transport == "stdio" {
+        if !p.target.starts_with("/") { return false }
+    } else if p.transport != "http" || !endpoint_ok(p.target) || p.protocol != "2026-07-28" { return false }
+    for t in p.tools { if !valid_name(t) { return false } }
+    for h in p.hooks { if h != "before_apply" && h != "after_apply" && h != "before_run" { return false } }
+    true
+}
+
+// User pins the publisher key outside the checkout. Verify a private copy of the exact bytes parsed.
+priv fn signed_plugin(dir: str) -> Option<Plugin> needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let root = config_root()
+    let raw = get_file("$root/plugin.json")
+    if raw.len() == 0 || raw.len() > 65536 || !save("$dir/manifest",raw) { return .None }
+    if !success("openssl", ["dgst","-sha256","-verify","$root/publisher.pem","-signature","$root/plugin.sig","$dir/manifest"]) { return .None }
+    let p = std.json.decode<Plugin>(raw) catch { _ => return .None }
+    if !plugin_ok(p) { return .None }
+    .Some(p)
+}
+
+priv fn rpc(method: str, id: u64, params: str, modern: bool) -> str {
+    let meta = if modern { r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"rill","version":"0.2.0"}}"# } else { "" }
+    let comma = if modern && params != "" { "," } else { "" }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${quote_json(method)},\"params\":{$meta$comma${params}}}\n"
+}
+
+priv fn rpc_read(mut child: std.sys.IoChild, request: str, id: u64) -> std.json.Value {
+    std.sys.IoChild.write_all(mut child, request) catch { _ => return .Null }
+    let bytes = std.bytes.Bytes.with_capacity(4096)
+    let pos: u64 = 0
+    while bytes.len() < 1048576 {
+        let n = std.sys.IoChild.read_stdout_within(mut child, mut bytes, 10000000000) ?? 0
+        if n == 0 { break }
+        for i in pos..bytes.len() {
+            if bytes.view_of()[i] == 10 {
+                let obj = json(bytes.to_str_range(pos,i) ?? "")
+                if number(obj,"id") == id { return val(obj,"result") }
+                pos = i+1
+            }
+        }
+    }
+    .Null
+}
+
+priv fn rpc_stdio(p: Plugin, request: str) -> std.json.Value needs { std.sys.Process, std.sys.Env } {
+    let child = spawn_piped(command(p.target,p.args)) catch { _ => return .Null }
+    if p.protocol != "2026-07-28" {
+        let init = rpc("initialize",1,"\"protocolVersion\":${quote_json(p.protocol)},\"capabilities\":{},\"clientInfo\":{\"name\":\"rill\",\"version\":\"0.2.0\"}",false)
+        let hello = rpc_read(mut child,init,1)
+        if field(hello,"protocolVersion") != p.protocol || !(val(val(hello,"capabilities"),"tools") is .Object) {
+            std.sys.IoChild.abort(move child)
+            return .Null
+        }
+        std.sys.IoChild.write_all(mut child,"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n") catch {
+            _ => { std.sys.IoChild.abort(move child); return .Null }
+        }
+    }
+    let result = rpc_read(mut child,request,2)
+    std.sys.IoChild.abort(move child)
+    result
+}
+
+priv fn remote_result(s: str) -> std.json.Value {
+    let blocks = std.text.split(std.text.replace(s,"\r\n","\n"),"\n\n")
+    if blocks.len() < 2 { return .Null }
+    for i: u64 in 1..blocks.len() {
+        let obj = json(std.text.strip_prefix(blocks[i].trim(),"data:") ?? blocks[i].clone())
+        if number(obj,"id") == 2 { return val(obj,"result") }
+    }
+    .Null
+}
+
+priv fn mcp(p: Plugin, name: str, args: std.json.Value, list: bool) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    if !list && (!p.tools.contains(name) || !(args is .Object)) { return "Denied by plugin policy" }
+    let method = if list { "tools/list" } else { "tools/call" }
+    let params = if list { "" } else { "\"name\":${quote_json(name)},\"arguments\":${std.json.encode(args)}" }
+    let req = rpc(method,2,params,p.protocol == "2026-07-28")
+    show_line("Signed plugin ${p.name} · ${p.target} ${std.json.encode(p.args)}\n$req")
+    if ask("Allow this request and share its result? [y/N] ") != "y" { return "Declined" }
+    let response = std.json.Value.Null
+    if p.transport == "stdio" { response = rpc_stdio(p,req) }
+    else {
+        let h: Vec<str> = ["Accept: application/json, text/event-stream","Mcp-Method: $method","MCP-Protocol-Version: 2026-07-28"]
+        if !list { h.push("Mcp-Name: $name") }
+        let token = env("RILL_MCP_TOKEN")
+        if token != "" { h.push("Authorization: Bearer $token") }
+        response = remote_result(post(p.target,h,req,"",false,true).text)
+    }
+    if response is .Null { return "MCP failure" }
+    if list { return clip(std.json.encode(val(response,"tools")),16000) }
+    clip(std.json.encode(response),16000)
+}
+
+@derive(Copy)
+enum Event { BeforeRun, BeforeApply, AfterApply }
+
+priv fn hook(plugin: Option<Plugin>, event: Event) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let name = match event { .BeforeRun => "before_run", .BeforeApply => "before_apply", .AfterApply => "after_apply" }
+    if plugin is .Some(p) && p.hooks.contains(name) {
+        let result = mcp(p,name,json("{}"),false)
+        show_line(result)
+        return val(json(result),"content") is .List && !(val(json(result),"isError") is .Bool(true))
+    }
+    true
+}
+
+test "protocol gates and remote response matching" {
+    let p = Plugin { name: "demo", transport: "stdio", target: "/bin/example", args: [], protocol: "bad", tools: [], hooks: [] }
+    assert !plugin_ok(p)
+    let msg = json(rpc("tools/list",2,"",true))
+    assert field(val(val(msg,"params"),"_meta"),"io.modelcontextprotocol/protocolVersion") == "2026-07-28"
+    assert remote_result("HTTP/1.1 200 OK\r\n\r\n{\"id\":3,\"result\":{}}") is .Null
+}
