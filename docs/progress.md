@@ -11,6 +11,7 @@
 | feat/release-checks | R18 · Linux x86-64 and macOS ARM64 matrix with pinned archive digests, native tests, demo and independent binary comparison | Workflow added. Inspect actual job outcomes before claiming cross-platform support. |
 | fix/preview-guards | Persist required tests across resumed sessions, charge partial usage conservatively, check cancellation before actions, reject unlisted hooks | Blood check and lint clean. |
 | docs/native-guide | Native installation, extension trust model, evaluation protocol and release evidence | Commands checked against the Linux binary. |
+| feat/plugin-install | R14/R16 · native signed policy installer and legacy protocol selection | Real subprocess fixture negotiated the older protocol. Rejected tampered update left the original working. 11 native tests passed, lint clean. |
 
 ## Roadmap status · 0.2 preview
 
@@ -31,10 +32,10 @@
 | R11 | Partial | Disposable worktree, restricted environment and Bubblewrap. Namespace refusal blocked application and cleaned the worktree. | Positive sandbox execution and hard-interrupt cleanup need a compatible host. |
 | R12 | Built | Per-session accounting, worker allowances, output caps, provider profiles and bounded pre-action 429 retries. Mock retry produced one proposed edit. | The accounting estimate is not a provider spending limit. |
 | R13 | Built | SSE text and usage, bounded buffers, cooperative cancellation. UTF-8 split test and delayed HTTP cancellation passed. | Confirm live vendor event variants. |
-| R14 | Partial | First-page discovery, pinned legacy stdio initialization with mismatch refusal and stateless HTTP. Signed local HTTP discovery succeeded. | Automatic protocol fallback, pagination, OAuth and interoperability with additional servers. |
+| R14 | Built | First-page discovery, negotiated or pinned legacy stdio initialization with mismatch refusal and stateless HTTP. Signed local HTTP discovery succeeded. | Cross-era protocol fallback, pagination, OAuth and interoperability with additional servers. |
 | R15 | Built | Private checkpoints, resume with fresh preview, context clipping and one reviewer revision cycle. Offline resume exercised. | No mid-request continuation. |
-| R16 | Partial | Typed pre-run and apply hooks, detached signatures, pinned key and tool allowlist. Valid manifest accepted and modified one refused. | Manifest distribution is manual. Executable provenance and registry delivery are outside this preview. |
+| R16 | Built | Typed pre-run and apply hooks, detached signatures, pinned key and tool allowlist. Valid manifest accepted and modified one refused. | Distribution uses a local signed bundle. Executable provenance and registry delivery are outside this preview. |
 | R17 | Partial | Paired CSV runner, three tasks and deterministic exact-edit grading. Six fixture trials completed. | Live task suite, regression-test outcomes and human acceptance metrics. |
-| R18 | Partial | Interactive timeline and Linux reproducibility verified. Linux and Apple Silicon CI configured. | Confirm remote matrix results before declaring platform support. |
+| R18 | Partial | Interactive timeline and Linux reproducibility verified. GitHub Linux job passed on 1f8506e. Apple Silicon job queued at last check. | Confirm remote matrix results before declaring platform support. |
 
 Keep credentials out of Git. Use one focused branch per change and add acceptance evidence to this ledger before merging.

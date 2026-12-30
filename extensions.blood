@@ -15,7 +15,7 @@ priv fn config_root() -> str needs { std.sys.Env } { "${env("HOME")}/.config/ril
 
 priv fn plugin_ok(p: Plugin) -> bool {
     if !valid_name(p.name) || p.tools.len() > 50 { return false }
-    if p.protocol != "2026-07-28" && p.protocol != "2025-11-25" && p.protocol != "2025-06-18" { return false }
+    if p.protocol != "2026-07-28" && p.protocol != "2025-11-25" && p.protocol != "2025-06-18" && p.protocol != "legacy-auto" { return false }
     if p.transport == "stdio" {
         if !p.target.starts_with("/") { return false }
     } else if p.transport != "http" || !endpoint_ok(p.target) || p.protocol != "2026-07-28" { return false }
@@ -25,11 +25,10 @@ priv fn plugin_ok(p: Plugin) -> bool {
 }
 
 // User pins the publisher key outside the checkout. Verify a private copy of the exact bytes parsed.
-priv fn signed_plugin(dir: str) -> Option<Plugin> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+priv fn verify_manifest(dir: str, raw: str, sig: str) -> Option<Plugin> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let root = config_root()
-    let raw = get_file("$root/plugin.json")
     if raw.len() == 0 || raw.len() > 65536 || !save("$dir/manifest",raw) { return .None }
-    if !success("openssl", ["dgst","-sha256","-verify","$root/publisher.pem","-signature","$root/plugin.sig","$dir/manifest"]) { return .None }
+    if !success("openssl", ["dgst","-sha256","-verify","$root/publisher.pem","-signature",sig.clone(),"$dir/manifest"]) { return .None }
     let .Ok(p) = (try std.json.decode<Plugin>(raw)) else { return .None }
     if !plugin_ok(p) { return .None }
     .Some(p)
@@ -62,9 +61,10 @@ priv fn rpc_read(mut child: std.sys.IoChild, request: str, id: u64) -> std.json.
 priv fn rpc_stdio(p: Plugin, request: str) -> std.json.Value needs { std.sys.Process, std.sys.Env } {
     let .Ok(child) = (try spawn_piped(command(p.target,p.args))) else { return .Null }
     if p.protocol != "2026-07-28" {
-        let init = rpc("initialize",1,"\"protocolVersion\":${quote_json(p.protocol)},\"capabilities\":{},\"clientInfo\":{\"name\":\"rill\",\"version\":\"0.2.0\"}",false)
+        let offer = if p.protocol == "legacy-auto" { "2025-11-25" } else { p.protocol.clone() }
+        let init = rpc("initialize",1,"\"protocolVersion\":${quote_json(offer)},\"capabilities\":{},\"clientInfo\":{\"name\":\"rill\",\"version\":\"0.2.0\"}",false)
         let hello = rpc_read(mut child,init,1)
-        if field(hello,"protocolVersion") != p.protocol || !(val(val(hello,"capabilities"),"tools") is .Object) {
+        if !accept_version(p.protocol,field(hello,"protocolVersion")) || !(val(val(hello,"capabilities"),"tools") is .Object) {
             std.sys.IoChild.abort(move child)
             return .Null
         }
@@ -129,4 +129,51 @@ test "protocol gates and remote response matching" {
     let msg = json(rpc("tools/list",2,"",true))
     assert field(val(val(msg,"params"),"_meta"),"io.modelcontextprotocol/protocolVersion") == "2026-07-28"
     assert remote_result("HTTP/1.1 200 OK\r\n\r\n{\"id\":3,\"result\":{}}") is .Null
+}
+
+priv fn accept_version(policy: str, response: str) -> bool {
+    if policy == "legacy-auto" { return response == "2025-11-25" || response == "2025-06-18" }
+    policy == response
+}
+
+@derive(std.Json)
+struct Bundle {
+    manifest: str
+    signature: Vec<u8>
+}
+
+priv fn signed_plugin(dir: str) -> Option<Plugin> needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let root = config_root()
+    if std.sys.Fs.exists("$root/active.json") ?? false {
+        let .Ok(b) = (try std.json.decode<Bundle>(get_file("$root/active.json"))) else { return .None }
+        if !(try std.sys.Fs.write("$dir/signature",b.signature)).is_ok() { return .None }
+        return verify_manifest(dir,b.manifest,"$dir/signature")
+    }
+    verify_manifest(dir,get_file("$root/plugin.json"),"$root/plugin.sig")
+}
+
+// Keep the verified bytes together. Failed updates cannot leave a mixed signature/manifest pair.
+priv fn install_plugin(source: str) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let dir = new_dir()
+    if source == "" || dir == "" { return 2 }
+    let manifest = get_file("$source/plugin.json")
+    let .Ok(signature) = (try std.sys.Fs.read("$source/plugin.sig")) else { return 1 }
+    if signature.len() > 16384 || !(try std.sys.Fs.write("$dir/signature", signature)).is_ok() { return 1 }
+    let .Some(p) = verify_manifest(dir,manifest,"$dir/signature") else {
+        show_line("Signature or policy invalid. Active plugin unchanged.")
+        return 1
+    }
+    show_line("Verified ${p.name}\n$manifest")
+    if ask("Replace active plugin with this signed policy? [y/N] ") != "y" { return 1 }
+    let raw = std.json.encode(Bundle { manifest, signature })
+    if !(try std.sys.Fs.write_atomic("${config_root()}/active.json",raw)).is_ok() { return 1 }
+    show_line("Plugin installed. Use --tools to request discovery.")
+    0
+}
+
+test "legacy negotiation honors pins and refuses incompatible versions" {
+    assert accept_version("legacy-auto","2025-06-18")
+    assert accept_version("legacy-auto","2025-11-25")
+    assert !accept_version("legacy-auto","2024-11-05")
+    assert !accept_version("2025-11-25","2025-06-18")
 }
