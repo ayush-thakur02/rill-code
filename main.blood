@@ -25,8 +25,182 @@ priv fn mission(role: str) -> str {
     }
 }
 
+priv fn help() needs { std.sys.Stdio } {
+    show_line("◆ Rill Code  0.2  ·  native Blood\n\n  rill --demo                    scripted team preview\n  rill --team \"Fix the parser\"    parallel discovery, coding and review\n  rill --read-only --skill review \"Review parser\"\n  rill --verify \"Add tests\"      run proposed Blood tests in isolation\n  rill --trace ID | --timeline ID | --resume ID | --cancel ID\n  rill --skills | --tools | --smoke | --benchmark\n  Options: --steps 2..32   --budget 1000..10000000   --stream via RILL_STREAM=1\n  Configure RILL_PROVIDER, RILL_MODEL and credentials. Only use trusted checkouts.")
+}
+
+priv fn state_root() -> str needs { std.sys.Env } { "${env("HOME")}/.local/state/rill" }
+
+priv fn new_dir() -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let root = state_root()
+    if !root.starts_with("/") || env("HOME") == "" || !success("mkdir",["-p","-m","700",root.clone()]) { return "" }
+    run("mktemp",["-d","$root/XXXXXXXXXXXX"]).trim().clone()
+}
+
+priv fn browse(s: Session, interactive: bool) needs { std.sys.Stdio } {
+    let filter = ""
+    loop {
+        for line in std.text.lines(s.events) {
+            if filter == "" || line.contains(filter) { show_line(line) }
+        }
+        show_line("${s.tokens} reported tokens · ${s.edits.len()} proposed files")
+        if !interactive { break }
+        filter = ask("Filter by agent/event · /all · /quit › ")
+        if filter == "/quit" || filter == "" { break }
+        if filter == "/all" { filter = "" }
+    }
+}
+
+priv fn load_skill(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    if !valid_name(name) { return "" }
+    let own = get_file("${config_root()}/skills/$name/SKILL.md")
+    if own != "" { return clip(own,16000) }
+    if name == "review" { return "Review regressions and missing tests. Cite concrete paths. Avoid speculative findings." }
+    ""
+}
+
+priv fn finish(mut s: Session, dir: str, paths: Vec<str>, plugin: Option<Plugin>, verify: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    if s.edits.len() == 0 { event(mut s,"session","no edits"); return true }
+    if s.readonly { return false }
+    let patch = preview(s.edits,dir)
+    if patch == "" || patch.contains("\x1b") || patch.contains("\r") { return false }
+    show_line(patch)
+    if verify {
+        if !isolated_test(dir, patch) {
+            event(mut s,"verify","blocked or failed · no changes applied")
+            return false
+        }
+        event(mut s,"verify","passed")
+    }
+    if s.demo || ask("Apply exactly this preview? [y/N] ") != "y" {
+        event(mut s,"session","preview only")
+        return true
+    }
+    if !hook(plugin,.BeforeApply) || !apply_edits(paths,s.edits) { return false }
+    s.edits = []
+    event(mut s,"session","applied")
+    if !checkpoint(dir,s) { return false }
+    hook(plugin,.AfterApply)
+}
+
+priv fn session(mut s: Session, dir: str, team: bool, resume: bool, verify: bool) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let paths = tracked()
+    let plugin = if s.demo || s.readonly { Option<Plugin>.None } else { signed_plugin(dir) }
+    if !resume && !hook(plugin,.BeforeRun) { return false }
+    if team && !resume && !discover(mut s,dir) { return false }
+    if resume {
+        event(mut s,"session","restored checkpoint")
+        let next = ask("New instructions or Enter to inspect › ")
+        if next == "/quit" { return false }
+        if next == "" { return finish(mut s,dir,paths,plugin,verify) }
+        s.task = next
+    }
+    for round: u64 in 0..2 {
+        if !agent(mut s,paths,dir,"coder",plugin) { return false }
+        if !checkpoint(dir,s) { return false }
+        if !team { break }
+        let boundary = s.reports.len()
+        if !agent(mut s,paths,dir,"reviewer",.None) { return false }
+        if round == 1 || !s.reports[boundary..s.reports.len()].contains("reviewer: REVISE") { break }
+        event(mut s,"team","review feedback returned to coder")
+    }
+    finish(mut s,dir,paths,plugin,verify)
+}
+
+priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let mode = arg(0)
+    if mode == "--internal-worker" { return worker(arg(1),arg(2)) }
+    if mode == "--help" || mode == "-h" { help(); return 0 }
+    if mode == "--version" { show_line("rill 0.2.0"); return 0 }
+    if mode == "--skills" {
+        show_line("review · built-in")
+        show_line(run("ls",["-1","${config_root()}/skills"]))
+        return 0
+    }
+    if mode == "--tools" {
+        let dir = new_dir()
+        if dir == "" { return 1 }
+        if signed_plugin(dir) is .Some(p) { show_line(mcp(p,"",json("{}"),true)); return 0 }
+        show_line("No valid signed plugin configured.")
+        return 1
+    }
+    let restore = mode == "--resume"
+    let dir = ""
+    if restore || mode == "--trace" || mode == "--timeline" || mode == "--cancel" {
+        if !valid_name(arg(1)) { return 2 }
+        dir = "${state_root()}/${arg(1)}"
+        if mode == "--cancel" { return if save("$dir/cancel","stop") { 0 } else { 1 } }
+        if !restore {
+            let prior = std.json.decode<Session>(get_file("$dir/session.json")) catch { _ => return 1 }
+            browse(prior,mode == "--timeline")
+            return 0
+        }
+    }
+    let root = run("git",["rev-parse","--show-toplevel"]).trim().clone()
+    if root == "" || run("pwd",["-P"]).trim() != root { show_line("Start in the Git root."); return 2 }
+    let team = false
+    let verify = false
+    let demo = false
+    let readonly = false
+    let budget: u64 = 150000
+    let steps: u64 = 8
+    let skill = ""
+    let task = ""
+    let i: u64 = if restore { 2 } else { 0 }
+    while std.sys.Env.arg(i) is .Some(word) {
+        i += 1
+        match word {
+            "--team" => { team = true }
+            "--verify" => { verify = true }
+            "--demo" => { demo = true; team = true; task = "Preview a greeting" }
+            "--read-only" => { readonly = true }
+            "--skill" => {
+                if arg(i) == "review" { readonly = true }
+                skill = load_skill(arg(i))
+                if skill == "" { return 2 }
+                i += 1
+            }
+            "--budget" => { budget = std.num.parse_u64(arg(i)) ?? 0; i += 1 }
+            "--steps" => { steps = std.num.parse_u64(arg(i)) ?? 0; i += 1 }
+            _ => {
+                if word.starts_with("--") { help(); return 2 }
+                if task != "" { task.push(" ") }
+                task.push(word)
+            }
+        }
+    }
+    if steps < 2 || steps > 32 || budget < 1000 || budget > 10000000 { return 2 }
+    let interactive = task == "" && !restore
+    let history = skill.clone()
+    show_line("◆ Rill Code  ·  ${if team { "team" } else { "solo" }}  ·  /help /clear /quit")
+    loop {
+        if interactive {
+            task = ask("rill › ")
+            if task == "" || task == "/quit" { return 0 }
+            if task == "/clear" { history = skill.clone(); continue }
+            if task == "/help" { help(); continue }
+        }
+        if !restore { dir = new_dir() }
+        if dir == "" { return 1 }
+        let id = std.text.strip_prefix(dir,"${state_root()}/") ?? ""
+        show_line("session $id")
+        let s = Session { root: root.clone(), task: task.clone(), reports: history.clone(), started: std.sys.Clock.now(), limit: steps, readonly, demo, budget }
+        if restore {
+            s = std.json.decode<Session>(get_file("$dir/session.json")) catch { _ => return 1 }
+            if s.root != root { return 2 }
+            if readonly { s.readonly = true }
+            if !success("rm",["-f","$dir/cancel"]) { return 1 }
+        }
+        if !checkpoint(dir,s) { return 1 }
+        let ok = session(mut s,dir,team,restore,verify)
+        if !ok { event(mut s,"session","stopped · inspect configuration, budget or permissions") }
+        if !checkpoint(dir,s) { return 1 }
+        history = compact("${s.task}\n${s.reports}",12000)
+        if !interactive { return if ok { 0 } else { 1 } }
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    show_line("Rill · 0.2   ${arg(0)}")
-    show_line(run("git", ["rev-parse", "--show-toplevel"]))
-    0
+    std.sys.Process.ignore_sigpipe()
+    cli()
 }
