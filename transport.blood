@@ -22,8 +22,8 @@ priv fn endpoint_ok(url: str) -> bool {
 }
 
 priv fn usage(mut r: Reply, u: std.json.Value) {
-    let n = number(u, "input_tokens") + number(u, "prompt_tokens")
-    let m = number(u, "output_tokens") + number(u, "completion_tokens")
+    let n = if val(u,"input_tokens") is .Number { number(u,"input_tokens") } else { number(u,"prompt_tokens") }
+    let m = if val(u,"output_tokens") is .Number { number(u,"output_tokens") } else { number(u,"completion_tokens") }
     if n > 0 { r.input = n }
     if m > 0 { r.output = m }
 }
@@ -46,6 +46,7 @@ priv fn frame(mut r: Reply, raw: str, live: bool) needs { std.sys.Stdio } {
     }
     if kind == "message_start" { usage(mut r, val(val(obj, "message"), "usage")) }
     if kind == "content_block_delta" { part = field(delta, "text") }
+    if kind == "content_block_start" { part = field(val(obj, "content_block"), "text") }
     if kind == "message_stop" { r.complete = true }
     if kind == "error" || kind == "response.failed" || kind == "response.incomplete" ||
         field(delta, "stop_reason") == "max_tokens" || field(choice, "finish_reason") == "length" { r.stopped = true }
