@@ -7,8 +7,8 @@ priv fn smoke() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sy
         show_line("Smoke test disabled. Set RILL_ALLOW_LIVE=yes and configure a model.")
         return 2
     }
-    let q = Request { op: "", provider: provider.clone(), model: model.clone(), effort: "off", role: "coder",
-        task: "Health smoke check. Set final to exactly pong.", context: "", step: 0, limit: 1, team: false }
+    let q = Request { provider: provider.clone(), model: model.clone(), effort: "off", role: "coder",
+        task: "Health smoke check. Set final to exactly pong.", context: "", step: 0, limit: 1 }
     let r = call_model(q,256,"")
     show_line("$provider $model · HTTP ${r.http} · input ${r.input} · output ${r.output}")
     if r.http == 200 && r.complete && !r.stopped && field(json(r.text),"final") == "pong" { 0 } else { 1 }

@@ -75,7 +75,7 @@ priv fn call_model(q: Request, cap: u64, cancel: str) -> Reply needs { std.sys.F
 
 test "provider-specific effort and output limits" {
     for provider in ["openai", "anthropic", "custom"] {
-        let q = Request { op: "", model: "fixture", effort: "max", provider: provider.clone(), role: "coder", task: "quote \"", context: "", step: 0, limit: 3, team: false }
+        let q = Request { model: "fixture", effort: "max", provider: provider.clone(), role: "coder", task: "quote \"", context: "", step: 0, limit: 3 }
         let obj = json(request_body(q, 2048))
         assert field(obj, "model") == "fixture"
         assert number(obj, "max_tokens") + number(obj, "max_output_tokens") == 2048

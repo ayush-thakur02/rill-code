@@ -12,6 +12,7 @@ struct Session {
     limit: u64 = 8
     readonly: bool = false
     demo: bool = false
+    require_tests: bool = false
     started: u64
     events: str = ""
 }
@@ -86,7 +87,7 @@ priv fn agent(mut s: Session, paths: Vec<str>, dir: str, role: str, plugin: Opti
     for step: u64 in 0..limit {
         if std.sys.Fs.exists("$dir/cancel") ?? false { return false }
         let context = "${compact(s.reports,20000)}\n$extra\nFiles:\n$names\n${compact(trace,32000)}"
-        let q = Request { op: "", provider: provider.clone(), model: model.clone(), effort: effort.clone(), role: role.clone(), task: s.task.clone(), context, step, limit, team: false }
+        let q = Request { provider: provider.clone(), model: model.clone(), effort: effort.clone(), role: role.clone(), task: s.task.clone(), context, step, limit }
         let raw = ""
         if s.demo { raw = offline(role, step) }
         else {
@@ -99,12 +100,14 @@ priv fn agent(mut s: Session, paths: Vec<str>, dir: str, role: str, plugin: Opti
             let cap = if room > 8192 { 8192u64 } else { room }
             let r = call_model(q,cap,"$dir/cancel")
             let used = if r.input <= 100000000 && r.output <= 100000000 { r.input+r.output } else { 0u64 }
+            if env("RILL_STREAM") == "1" { show_line("") }
             s.tokens += used
-            s.spent += if used == 0 { estimate+cap } else { used }
+            s.spent += if used == 0 || r.input == 0 || r.output == 0 { estimate+cap } else { used }
             event(mut s,role,"HTTP ${r.http} · $used reported tokens · ${s.spent}/${s.budget} charged")
             if r.http != 200 || !r.complete || r.stopped || s.spent > s.budget { return false }
             raw = r.text.clone()
         }
+        if std.sys.Fs.exists("$dir/cancel") ?? true { return false }
         let obj = json(raw)
         let answer = field(obj,"final")
         let code = val(obj,"code")
@@ -114,7 +117,7 @@ priv fn agent(mut s: Session, paths: Vec<str>, dir: str, role: str, plugin: Opti
             event(mut s,role,"finished")
             return true
         }
-        if answer == "" && code is .List && step+1 < limit {
+        if val(obj,"final") is .Null && code is .List && step+1 < limit {
             let output = execute_action(mut s,paths,code,role,plugin)
             trace.push("\nProgram: ${clip(raw,16000)}\nResult: ${clip(output,16000)}")
         } else {

@@ -1,9 +1,8 @@
 namespace rill
 
-// The host supplies observations, never an API key.
+// Provider secrets stay in transport headers and never enter model context.
 @derive(std.Json)
 struct Request {
-    op: str
     provider: str
     model: str
     effort: str
@@ -12,7 +11,6 @@ struct Request {
     context: str
     step: u64
     limit: u64
-    team: bool
 }
 
 priv fn mission(role: str) -> str {
@@ -26,7 +24,7 @@ priv fn mission(role: str) -> str {
 }
 
 priv fn help() needs { std.sys.Stdio } {
-    show_line("◆ Rill Code  0.2  ·  native Blood\n\n  rill --demo                    scripted team preview\n  rill --team \"Fix the parser\"    parallel discovery, coding and review\n  rill --read-only --skill review \"Review parser\"\n  rill --verify \"Add tests\"      run proposed Blood tests in isolation\n  rill --trace ID | --timeline ID | --resume ID | --cancel ID\n  rill --skills | --tools | --smoke | --benchmark\n  Options: --steps 2..32   --budget 1000..10000000   --stream via RILL_STREAM=1\n  Configure RILL_PROVIDER, RILL_MODEL and credentials. Only use trusted checkouts.")
+    show_line("◆ Rill Code  0.2  ·  native Blood\n\n  rill --demo                    scripted team preview\n  rill --team \"Fix the parser\"    parallel discovery, coding and review\n  rill --read-only --skill review \"Review parser\"\n  rill --verify \"Add tests\"      run proposed Blood tests in isolation\n  rill --trace ID | --timeline ID | --resume ID | --cancel ID\n  rill --skills | --tools | --smoke | --benchmark\n  Options: --steps 2..32   --budget 1000..10000000   RILL_STREAM=1 for live deltas\n  Configure RILL_PROVIDER, RILL_MODEL and credentials. Only use trusted checkouts.")
 }
 
 priv fn state_root() -> str needs { std.sys.Env } { "${env("HOME")}/.local/state/rill" }
@@ -65,7 +63,7 @@ priv fn finish(mut s: Session, dir: str, paths: Vec<str>, plugin: Option<Plugin>
     let patch = preview(s.edits,dir)
     if patch == "" || patch.contains("\x1b") || patch.contains("\r") { return false }
     show_line(patch)
-    if verify {
+    if verify || s.require_tests {
         if !isolated_test(dir, patch) {
             event(mut s,"verify","blocked or failed · no changes applied")
             return false
@@ -76,6 +74,7 @@ priv fn finish(mut s: Session, dir: str, paths: Vec<str>, plugin: Option<Plugin>
         event(mut s,"session","preview only")
         return true
     }
+    if std.sys.Fs.exists("$dir/cancel") ?? true { return false }
     if !hook(plugin,.BeforeApply) || !apply_edits(paths,s.edits) { return false }
     s.edits = []
     event(mut s,"session","applied")
@@ -186,12 +185,13 @@ priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.
         if dir == "" { return 1 }
         let id = std.text.strip_prefix(dir,"${state_root()}/") ?? ""
         show_line("session $id")
-        let s = Session { root: root.clone(), task: task.clone(), reports: history.clone(), started: std.sys.Clock.now(), limit: steps, readonly, demo, budget }
+        let s = Session { require_tests: verify, root: root.clone(), task: task.clone(), reports: history.clone(), started: std.sys.Clock.now(), limit: steps, readonly, demo, budget }
         if restore {
             let .Ok(snapshot) = (try std.json.decode<Session>(get_file("$dir/session.json"))) else { return 1 }
             s = snapshot
             if s.root != root { return 2 }
             if readonly { s.readonly = true }
+            if verify { s.require_tests = true }
             if !success("rm",["-f","$dir/cancel"]) { return 1 }
         }
         if !checkpoint(dir,s) { return 1 }

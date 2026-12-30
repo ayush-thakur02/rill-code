@@ -20,7 +20,7 @@ priv fn plugin_ok(p: Plugin) -> bool {
         if !p.target.starts_with("/") { return false }
     } else if p.transport != "http" || !endpoint_ok(p.target) || p.protocol != "2026-07-28" { return false }
     for t in p.tools { if !valid_name(t) { return false } }
-    for h in p.hooks { if h != "before_apply" && h != "after_apply" && h != "before_run" { return false } }
+    for h in p.hooks { if !p.tools.contains(h) { return false }; if h != "before_apply" && h != "after_apply" && h != "before_run" { return false } }
     true
 }
 
@@ -79,6 +79,7 @@ priv fn rpc_stdio(p: Plugin, request: str) -> std.json.Value needs { std.sys.Pro
 }
 
 priv fn remote_result(s: str) -> std.json.Value {
+    if !s.contains(" 200 ") && !s.contains(" 200\r\n") { return .Null }
     let blocks = std.text.split(std.text.replace(s,"\r\n","\n"),"\n\n")
     if blocks.len() < 2 { return .Null }
     for i: u64 in 1..blocks.len() {
