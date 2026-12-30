@@ -75,7 +75,7 @@ struct Action {
 }
 
 priv fn decide(raw: str, last: bool) -> str {
-    let a = std.json.decode<Action>(raw) catch { _ => return r#"{"error":"expected one JSON action"}"# }
+    let a = std.json.decode<Action>(raw) catch { err => return "{\"error\":${std.json.encode(err.format())}}" }
     if a.code is .Some(js) && a.final is .None && !last && js.len() > 0 && js.len() <= 32768 {
         return "{\"code\":${std.json.encode(js)}}"
     }
