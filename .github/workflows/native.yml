@@ -1,0 +1,56 @@
+name: Native Blood checks
+on:
+  push:
+    branches: [main, feat/release-checks]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux-x86_64
+            digest: 6722f48ec0407017595c0539682077132385607710f1657e3766884a6483365b
+          - os: macos-15
+            target: macos-arm64
+            digest: 67037f4b13d6e8eacfd9f320dac2a02f9f6fe393263bed06d02ba281db2d9ee1
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      BLOOD_CPU: generic
+      TARGET: ${{ matrix.target }}
+      DIGEST: ${{ matrix.digest }}
+    steps:
+      - name: Fetch exact public source
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Verify Blood 0.0.28
+        run: |
+          mkdir -p "$RUNNER_TEMP/compiler"
+          cd "$RUNNER_TEMP/compiler"
+          curl -fsSL --retry 2 "https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-$TARGET.tar.gz" -o blood.tgz
+          echo "$DIGEST  blood.tgz" | shasum -a 256 -c -
+          tar xzf blood.tgz
+          echo "$PWD" >> "$GITHUB_PATH"
+          clang --version
+      - name: Test and compare independent builds
+        run: |
+          blood --version
+          blood check
+          blood lint
+          blood test
+          mkdir -p bin
+          blood build rill.main -o bin/rill
+          bin/rill --demo
+          test ! -e rill-example.txt
+          mv bin/rill "$RUNNER_TEMP/first"
+          BLOOD_DB="$RUNNER_TEMP/second-db" blood build rill.main -o bin/rill
+          shasum -a 256 "$RUNNER_TEMP/first" bin/rill
+          cmp "$RUNNER_TEMP/first" bin/rill
