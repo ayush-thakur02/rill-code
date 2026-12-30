@@ -4,7 +4,7 @@ Each branch has an acceptance check. Inspect its commits with `git log --graph -
 
 | Branch | Acceptance | Status |
 | --- | --- | --- |
-| feat/engine | Blood handles role plans, turn limits, provider payloads and tool decisions | Planned |
+| feat/engine | Blood handles role plans, turn limits, provider payloads and tool decisions | Built · 3 VM tests passed |
 | feat/code-mode | Process generated JS in QuickJS, constrain reads and preview edits | Planned |
 | feat/terminal | Parallel discovery, coding loop, independent review, trace replay | Planned |
 | feat/extensions | User-selected skills and approved plugin calls | Planned |
