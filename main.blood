@@ -31,7 +31,7 @@ priv fn help() needs { std.sys.Stdio } {
 
 priv fn state_root() -> str needs { std.sys.Env } { "${env("HOME")}/.local/state/rill" }
 
-priv fn new_dir() -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn new_dir() -> str needs { std.sys.Process, std.sys.Env } {
     let root = state_root()
     if !root.starts_with("/") || env("HOME") == "" || !success("mkdir",["-p","-m","700",root.clone()]) { return "" }
     run("mktemp",["-d","$root/XXXXXXXXXXXX"]).trim().clone()
@@ -51,7 +51,7 @@ priv fn browse(s: Session, interactive: bool) needs { std.sys.Stdio } {
     }
 }
 
-priv fn load_skill(name: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn load_skill(name: str) -> str needs { std.sys.Fs, std.sys.Env } {
     if !valid_name(name) { return "" }
     let own = get_file("${config_root()}/skills/$name/SKILL.md")
     if own != "" { return clip(own,16000) }
@@ -109,6 +109,8 @@ priv fn session(mut s: Session, dir: str, team: bool, resume: bool, verify: bool
 
 priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let mode = arg(0)
+    if mode == "--smoke" { return smoke() }
+    if mode == "--benchmark" { return benchmark() }
     if mode == "--internal-worker" { return worker(arg(1),arg(2)) }
     if mode == "--help" || mode == "-h" { help(); return 0 }
     if mode == "--version" { show_line("rill 0.2.0"); return 0 }
@@ -131,7 +133,7 @@ priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.
         dir = "${state_root()}/${arg(1)}"
         if mode == "--cancel" { return if save("$dir/cancel","stop") { 0 } else { 1 } }
         if !restore {
-            let prior = std.json.decode<Session>(get_file("$dir/session.json")) catch { _ => return 1 }
+            let .Ok(prior) = (try std.json.decode<Session>(get_file("$dir/session.json"))) else { return 1 }
             browse(prior,mode == "--timeline")
             return 0
         }
@@ -186,7 +188,8 @@ priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.
         show_line("session $id")
         let s = Session { root: root.clone(), task: task.clone(), reports: history.clone(), started: std.sys.Clock.now(), limit: steps, readonly, demo, budget }
         if restore {
-            s = std.json.decode<Session>(get_file("$dir/session.json")) catch { _ => return 1 }
+            let .Ok(snapshot) = (try std.json.decode<Session>(get_file("$dir/session.json"))) else { return 1 }
+            s = snapshot
             if s.root != root { return 2 }
             if readonly { s.readonly = true }
             if !success("rm",["-f","$dir/cancel"]) { return 1 }

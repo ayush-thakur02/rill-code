@@ -4,7 +4,7 @@ priv fn clean_root() -> bool needs { std.sys.Process, std.sys.Env } {
     success("git",["diff","--quiet","HEAD","--"]) && success("git",["rev-parse","--verify","HEAD"])
 }
 
-priv fn isolated_test(dir: str, patch: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn isolated_test(dir: str, patch: str) -> bool needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     if !clean_root() || !save("$dir/check.patch",patch) {
         show_line("Verification requires a clean tracked checkout.")
         return false
@@ -18,7 +18,7 @@ priv fn isolated_test(dir: str, patch: str) -> bool needs { std.sys.Fs, std.sys.
     let blood = run("which",["blood"]).trim().clone()
     if !blood.starts_with("/") { return false }
     let args: Vec<str> = ["--unshare-all","--die-with-parent","--new-session","--ro-bind","/usr","/usr","--ro-bind-try","/lib","/lib","--ro-bind-try","/lib64","/lib64","--ro-bind-try","/bin","/bin","--proc","/proc","--dev","/dev","--tmpfs","/tmp","--bind",tree.clone(),"/work","--chdir","/work","--ro-bind",blood,"/runner","--setenv","HOME","/tmp","/runner","test","--engine","vm"]
-    let result = std.sys.Process.run_status(command("bwrap",args)) catch { _ => return false }
+    let .Ok(result) = (try std.sys.Process.run_status(command("bwrap",args))) else { return false }
     show_line(clip(result.stdout,10000))
     show_line(clip(result.stderr,2000))
     if result.status is .Code(c) { return c == 0 && !result.timed_out }

@@ -58,7 +58,7 @@ priv fn frame(mut r: Reply, raw: str, live: bool) needs { std.sys.Stdio } {
     }
     if part != "" {
         r.text.push(part)
-        if live { std.sys.Stdio.write_out(std.text.replace(part, "\x1b", "?")) catch { _ => return } }
+        if live { if !(try std.sys.Stdio.write_out(std.text.replace(part, "\x1b", "?"))).is_ok() { return } }
     }
 }
 
@@ -81,18 +81,20 @@ priv fn spawn_piped(cmd: std.sys.Command) -> std.sys.IoChild needs { std.sys.Pro
     })?
 }
 
-priv fn exchange(cmd: std.sys.Command, input: str, cancel: str, live: bool, plain: bool) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
-    let child = spawn_piped(cmd) catch { _ => return Reply {} }
-    std.sys.IoChild.write_all(mut child, input) catch {
-        _ => { std.sys.IoChild.abort(move child); return Reply {} }
+priv fn exchange(cmd: std.sys.Command, input: str, cancel: str, live: bool, plain: bool) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let .Ok(child) = (try spawn_piped(cmd)) else { return Reply {} }
+    if !(try std.sys.IoChild.write_all(mut child, input)).is_ok() {
+        std.sys.IoChild.abort(move child)
+        return Reply {}
     }
     std.sys.IoChild.close_stdin(mut child)
     let bytes = std.bytes.Bytes.with_capacity(16384)
     let reply = Reply {}
     let at: u64 = 0
     loop {
-        let n = std.sys.IoChild.read_stdout_within(mut child, mut bytes, 45000000000) catch {
-            _ => { std.sys.IoChild.abort(move child); return Reply {} }
+        let .Ok(n) = (try std.sys.IoChild.read_stdout_within(mut child, mut bytes, 45000000000)) else {
+            std.sys.IoChild.abort(move child)
+            return Reply {}
         }
         if n == 0 { break }
         if bytes.len() > 8388608 || (cancel != "" && (std.sys.Fs.exists(cancel) ?? false)) {
@@ -101,7 +103,7 @@ priv fn exchange(cmd: std.sys.Command, input: str, cancel: str, live: bool, plai
         }
         if !plain { at = drain(mut reply, bytes, at, live) }
     }
-    let status = std.sys.IoChild.close_exit(move child) catch { _ => return Reply {} }
+    let .Ok(status) = (try std.sys.IoChild.close_exit(move child)) else { return Reply {} }
     if status is .Code(c) && c == 0 {
         if plain { reply.text = bytes.to_str() ?? "" }
         return reply
@@ -109,7 +111,7 @@ priv fn exchange(cmd: std.sys.Command, input: str, cancel: str, live: bool, plai
     Reply {}
 }
 
-priv fn post(url: str, headers: Vec<str>, payload: str, cancel: str, live: bool, plain: bool) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn post(url: str, headers: Vec<str>, payload: str, cancel: str, live: bool, plain: bool) -> Reply needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env } {
     if !endpoint_ok(url) { return Reply {} }
     let input = "header = \"Content-Type: application/json\"\n"
     for h in headers {

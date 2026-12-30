@@ -27,7 +27,7 @@ priv fn allowed(p: str, create: bool) -> bool needs { std.sys.Fs } {
     for part in std.text.split(p, "/") {
         if path != "" { path.push("/") }
         path.push(part)
-        let info = std.sys.Fs.stat(path) catch { _ => return create && !(std.sys.Fs.exists(path) ?? true) }
+        let .Ok(info) = (try std.sys.Fs.stat(path)) else { return create && !(std.sys.Fs.exists(path) ?? true) }
         if path == p { return !create && info.kind is .File && info.nlink == 1 && info.len <= 131072 }
         if !(info.kind is .Dir) { return false }
     }
@@ -46,7 +46,7 @@ priv fn tracked() -> Vec<str> needs { std.sys.Process, std.sys.Env } {
 priv fn read_path(paths: Vec<str>, edits: Vec<Edit>, p: str) -> Option<str> needs { std.sys.Fs } {
     for e in edits { if e.path == p { return .Some(e.after.clone()) } }
     if !paths.contains(p) || !allowed(p, false) { return .None }
-    let text = std.sys.Fs.read_text(p) catch { _ => return .None }
+    let text = std.sys.Fs.read_text(p) ?? "\0"
     if text.contains("\0") { return .None }
     .Some(text)
 }
@@ -122,13 +122,13 @@ priv fn program(paths: Vec<str>, mut edits: Vec<Edit>, code: std.json.Value, wri
     "Expected an instruction array"
 }
 
-priv fn preview(edits: Vec<Edit>, dir: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
+priv fn preview(edits: Vec<Edit>, dir: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     let patches = ""
     for e in edits {
         if !save("$dir/a", e.before) || !save("$dir/b", e.after) { return "" }
         let left = if e.created { "/dev/null" } else { "a/${e.path}" }
         let args: Vec<str> = ["-u", "-L", left, "-L", "b/${e.path}", "$dir/a", "$dir/b"]
-        let res = std.sys.Process.run_status(command("diff",args)) catch { _ => return "" }
+        let .Ok(res) = (try std.sys.Process.run_status(command("diff",args))) else { return "" }
         if res.status is .Code(c) && c == 1 && res.stdout.starts_with("---") {
             patches.push(res.stdout)
         } else { return "" }
@@ -149,7 +149,7 @@ priv fn apply_edits(paths: Vec<str>, edits: Vec<Edit>) -> bool needs { std.sys.F
                 if prefix != "" { prefix.push("/") }
                 prefix.push(part)
                 if prefix != e.path && !(std.sys.Fs.exists(prefix) ?? true) {
-                    std.sys.Fs.create_dir(prefix) catch { _ => return false }
+                    if !(try std.sys.Fs.create_dir(prefix)).is_ok() { return false }
                 }
             }
         } else if (std.sys.Fs.read_text(e.path) ?? "\0") != e.before { return false }
