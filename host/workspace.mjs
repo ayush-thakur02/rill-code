@@ -112,7 +112,7 @@ export function workspace(dir) {
 }
 
 // Only JSON strings cross the WebAssembly boundary. No Node objects enter the guest.
-export async function execute(ws, role, code) {
+export async function execute(ws, role, code, audit = () => {}) {
   const QuickJS = await getQuickJS()
   const vm = QuickJS.newContext()
   vm.runtime.setMemoryLimit(24 * 1024 * 1024)
@@ -169,11 +169,18 @@ export async function execute(ws, role, code) {
       const handle = vm.newFunction('_' + name, (arg) => {
         if (++calls > 64 || Date.now() > deadline)
           throw Error('Call budget exceeded')
+        if (!arg || vm.typeof(arg) !== 'string') throw Error('Invalid argument')
         const raw = vm.getString(arg)
         if (raw.length > 150000) throw Error('Input too large')
         try {
-          return vm.newString(JSON.stringify(fn(...JSON.parse(raw))))
+          const args = JSON.parse(raw)
+          if (!Array.isArray(args) || args.length > 3)
+            throw Error('Invalid argument list')
+          const result = fn(...args)
+          audit(name, 'ok')
+          return vm.newString(JSON.stringify(result))
         } catch (e) {
+          audit(name, 'refused')
           throw Error(e.message.slice(0, 180))
         }
       })

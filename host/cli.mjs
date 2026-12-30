@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -23,6 +24,8 @@ const help = `Rill Code   /   programmable coding assistant
   rill --demo                         offline team walkthrough
   rill --team "Fix the empty result"  scout + plan → code → review
   rill --skill review "Audit parser"  load an instruction pack
+  rill --read-only "Inspect tests"   disable edits and plugin calls
+  rill --verify blood "Fix parsing"  offer a local test after applying
   rill --skills                       list skills and plugin tools
   rill --trace ID                     replay a local action timeline
   rill --steps 8 "Explain main"       2–32 turns for the coder
@@ -46,6 +49,8 @@ async function main() {
     allowPositionals: true,
     options: {
       demo: flag,
+      'read-only': flag,
+      verify: value,
       team: flag,
       help: flag,
       skills: flag,
@@ -72,6 +77,10 @@ async function main() {
   }
   if (v.skill !== undefined && !skills.has(v.skill))
     throw Error('Unknown skill. Try --skills')
+  const readOnly = v['read-only'] || v.skill === 'review'
+  if (v.verify !== undefined && !['blood', 'npm'].includes(v.verify))
+    throw Error('Use --verify blood or --verify npm')
+  if (v.demo && readOnly) throw Error('Demo requires a simulated edit')
   const steps = Number(v.steps ?? 8)
   if (!Number.isInteger(steps) || steps < 2 || steps > 32)
     throw Error('Use 2–32 steps')
@@ -120,9 +129,13 @@ async function main() {
         role === 'reviewer'
           ? 'Proposed diff:\n' + ws.diff().slice(0, 50000)
           : '',
-        role === 'coder'
-          ? [...tools].map(([name, d]) => name + ' ' + d.description).join('\n')
-          : '',
+        readOnly
+          ? 'Read-only run. No edits or plugin calls are available. Answer with findings only.'
+          : role === 'coder'
+            ? [...tools]
+                .map(([name, d]) => name + ' ' + d.description)
+                .join('\n')
+            : '',
         'Tracked paths: ' + JSON.stringify([...ws.paths].slice(0, 100)),
       ].join('\n')
       const trace = []
@@ -163,7 +176,12 @@ async function main() {
             print('\n' + role + ' › ' + action.final + '\n')
             return role + ': ' + action.final.slice(0, 12000)
           }
-          const { output, plugin } = await execute(ws, role, action.code)
+          const { output, plugin } = await execute(
+            ws,
+            readOnly ? 'reader' : role,
+            action.code,
+            (name, status) => record(role, 'tool', name + ' ' + status),
+          )
           record(
             role,
             'code',
@@ -197,6 +215,12 @@ async function main() {
     }
     try {
       for (const stage of stages) {
+        if (reports.length)
+          record(
+            'session',
+            'handoff',
+            stage.join(' + ') + ' receives ' + reports.length + ' reports',
+          )
         const outcomes = await Promise.allSettled(stage.map(agent))
         const bad = outcomes.find((x) => x.status === 'rejected')
         if (bad) throw bad.reason
@@ -212,6 +236,36 @@ async function main() {
         if (await approve('Apply these local changes?')) {
           ws.apply()
           outcome = 'applied'
+          record('session', 'edits', outcome)
+          if (
+            v.verify &&
+            (await approve(
+              'Run ' +
+                v.verify +
+                ' test with local user privileges? Only run trusted projects.',
+            ))
+          ) {
+            const res = spawnSync(v.verify, ['test'], {
+              timeout: 120000,
+              killSignal: 'SIGKILL',
+              encoding: 'utf8',
+              maxBuffer: 2000000,
+              env: {
+                PATH: process.env.PATH,
+                HOME: homedir(),
+                BLOOD_CC: process.env.BLOOD_CC,
+              },
+            })
+            print((res.stdout ?? '') + (res.stderr ?? ''))
+            const passed = res.status === 0
+            record(
+              'session',
+              'verification',
+              v.verify + ' test ' + (passed ? 'passed' : 'failed'),
+            )
+            outcome += passed ? ' · tests passed' : ' · tests failed'
+            if (!passed) process.exitCode = 1
+          }
         }
       }
       record('session', 'complete', outcome)
