@@ -25,7 +25,7 @@ This checks orchestration and small edit accuracy. It does not assess large-repo
 
 ## Validation record
 
-On Debian 13 x86-64 with Blood 0.0.28 and Clang 19, two optimized builds with BLOOD_CPU=generic produced identical bytes, including a second build with a fresh database. Local SHA-256 for the tested Rill executable was `8385ba8ab2855b4efa9a9a310679a04630f82b786cebbbd5c1947d3d06760657`. This is same-host evidence only.
+On Debian 13 x86-64 with Blood 0.0.28 and Clang 19, two optimized builds with BLOOD_CPU=generic produced identical bytes, including a second build with a fresh database. Local SHA-256 for the tested Rill executable was `a5dab69721d4a0289030294b5446e7bb7b3a9ffd6579ebefe77e7ddb635f0ec5`. This is same-host evidence only.
 
 The local HTTP fixture returned fixed usage and intentionally proposed the wrong filename on every benchmark task. All six runs completed and all six were rejected by the grader. These numbers are not real model measurements. The health fixture returned pong. A separate retry run returned one HTTP 429 followed by five successful responses. The fixture is external test infrastructure, not a distributed model or runtime dependency.
 

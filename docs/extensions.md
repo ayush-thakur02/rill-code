@@ -6,7 +6,7 @@ Use `rill --skills` to list user folders and the built-in review profile. Put us
 
 ## Signed MCP manifest
 
-Rill reads one user-level plugin at a time. OpenSSL verifies the exact JSON bytes against a public key pinned outside the repository. Obtain that key independently from a publisher you trust. Install the verified publisher key as `~/.config/rill/publisher.pem`, the manifest as `plugin.json` and the detached signature as `plugin.sig` in the same directory.
+Rill reads one user-level plugin at a time. OpenSSL verifies the exact JSON bytes against a public key pinned outside the repository. Obtain that key independently from a publisher you trust. Pin the publisher key at `~/.config/rill/publisher.pem`. Obtain a directory containing `plugin.json` and its detached `plugin.sig`. Run `rill --install-plugin /absolute/path/to/bundle` and inspect the signed policy before confirming. Rill writes both files together as one atomic `active.json` snapshot. It verifies the signature again when loading. An invalid update preserves the active snapshot. If no snapshot exists, a signed file pair in the configuration directory also works.
 
 ```json
 {
@@ -27,14 +27,14 @@ openssl dgst -sha256 -sign publisher-private.pem -out plugin.sig plugin.json
 openssl dgst -sha256 -verify publisher.pem -signature plugin.sig plugin.json
 ```
 
-The signature authenticates the manifest, including its executable path or URL. It does not authenticate an installed executable or guarantee a server's behavior. Inspect and secure the executable separately. No automatic installation or marketplace is provided.
+The signature authenticates the manifest, including its executable path or URL. It does not authenticate an installed executable or guarantee a server's behavior. Inspect and secure the executable separately. The installer handles policy bundles only. Install the trusted MCP executable separately.
 
 ## Discovery, calls and hooks
 
 Run `rill --tools` to approve and inspect the first tools/list page. Only listed policy names are available to the coder. Model-facing names use the form docs:lookup. Calls must be standalone. Approving a call shares its result with the provider. The client displays target, arguments and request before invocation.
 
-- Local stdio supports pinned 2025-06-18 and 2025-11-25 initialization with version and tool capability checks. It also supports stateless 2026-07-28 requests. The process receives a restricted environment. The executable still runs as your user.
-- For stateless HTTP use transport http, protocol 2026-07-28 and a full target URL. Optional RILL_MCP_TOKEN goes to that configured target. Prefer HTTPS. The adapter accepts JSON or simple SSE responses that terminate. No OAuth, automatic version fallback or persistent connections.
+- Local stdio supports pinned 2025-06-18 and 2025-11-25 initialization with version and tool capability checks. Select legacy-auto to offer 2025-11-25 and accept either supported legacy version. It also supports stateless 2026-07-28 requests. The process receives a restricted environment. The executable still runs as your user.
+- For stateless HTTP use transport http, protocol 2026-07-28 and a full target URL. Optional RILL_MCP_TOKEN goes to that configured target. Prefer HTTPS. The adapter accepts JSON or simple SSE responses that terminate. No OAuth, cross-era protocol fallback or persistent connections.
 - Hooks are opt-in. Put before_run, before_apply or after_apply in both hooks and tools. The named tool receives an empty object. Every invocation requires approval. Declining a pre-hook blocks the action. An after_apply failure cannot undo completed edits.
 - Read-only and demo sessions disable plugin execution. A missing or invalid signature leaves the extension disabled. Hooks therefore are not an organization-wide enforcement mechanism.
 

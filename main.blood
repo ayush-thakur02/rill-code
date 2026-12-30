@@ -24,7 +24,7 @@ priv fn mission(role: str) -> str {
 }
 
 priv fn help() needs { std.sys.Stdio } {
-    show_line("◆ Rill Code  0.2  ·  native Blood\n\n  rill --demo                    scripted team preview\n  rill --team \"Fix the parser\"    parallel discovery, coding and review\n  rill --read-only --skill review \"Review parser\"\n  rill --verify \"Add tests\"      run proposed Blood tests in isolation\n  rill --trace ID | --timeline ID | --resume ID | --cancel ID\n  rill --skills | --tools | --smoke | --benchmark\n  Options: --steps 2..32   --budget 1000..10000000   RILL_STREAM=1 for live deltas\n  Configure RILL_PROVIDER, RILL_MODEL and credentials. Only use trusted checkouts.")
+    show_line("◆ Rill Code  0.2  ·  native Blood\n\n  rill --demo                    scripted team preview\n  rill --team \"Fix the parser\"    parallel discovery, coding and review\n  rill --read-only --skill review \"Review parser\"\n  rill --verify \"Add tests\"      run proposed Blood tests in isolation\n  rill --trace ID | --timeline ID | --resume ID | --cancel ID\n  rill --skills | --tools | --install-plugin DIR | --smoke | --benchmark\n  Options: --steps 2..32   --budget 1000..10000000   RILL_STREAM=1 for live deltas\n  Configure RILL_PROVIDER, RILL_MODEL and credentials. Only use trusted checkouts.")
 }
 
 priv fn state_root() -> str needs { std.sys.Env } { "${env("HOME")}/.local/state/rill" }
@@ -108,6 +108,7 @@ priv fn session(mut s: Session, dir: str, team: bool, resume: bool, verify: bool
 
 priv fn cli() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Clock } {
     let mode = arg(0)
+    if mode == "--install-plugin" { return install_plugin(arg(1)) }
     if mode == "--smoke" { return smoke() }
     if mode == "--benchmark" { return benchmark() }
     if mode == "--internal-worker" { return worker(arg(1),arg(2)) }
