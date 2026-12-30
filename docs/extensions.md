@@ -1,43 +1,41 @@
-# Skills, plugins and trust boundaries
+# Extensions
 
 ## Skills
 
-Run `rill --skills` to list the bundled review skill, user skills and configured tools. Create `~/.config/rill/skills/parser-audit/SKILL.md` with the following content.
+Use `rill --skills` to list user folders and the built-in review profile. Put user instructions in `~/.config/rill/skills/<name>/SKILL.md`. Names use ASCII letters, numbers, hyphen and underscore. Select one with `rill --skill <name> "task"`. The first 16,000 bytes supply instructions. The client does not execute scripts from skills. The review name enables read-only mode.
 
-```md
----
-name: parser-audit
-description: Trace one input from tokenization through diagnostics.
----
-Use the smallest input that distinguishes the two parser branches.
-Cite file paths and identify any behavior you could not verify.
-```
+## Signed MCP manifest
 
-Use `rill --read-only --skill parser-audit "Inspect empty input"`. Names must match their folders. One selected skill contributes up to 16,000 characters. The bundled review skill enables read-only mode. Other skills are instructions, with no automatic scripts, dependency installation or implicit permission grants.
-
-## Local MCP plugins
-
-Create `~/.config/rill/plugins.json` only for trusted tools. Replace this example with a real executable and its actual input schema.
+Rill reads one user-level plugin at a time. OpenSSL verifies the exact JSON bytes against a public key pinned outside the repository. Obtain that key independently from a publisher you trust. Install the verified publisher key as `~/.config/rill/publisher.pem`, the manifest as `plugin.json` and the detached signature as `plugin.sig` in the same directory.
 
 ```json
 {
-  "docs": {
-    "command": "/absolute/path/to/docs-server",
-    "args": ["--stdio"],
-    "tools": {
-      "lookup": "Search local documentation. Input is an object with a string field named query."
-    }
-  }
+  "name": "docs",
+  "transport": "stdio",
+  "target": "/absolute/path/to/trusted-server",
+  "args": ["--stdio"],
+  "protocol": "2025-11-25",
+  "tools": ["lookup"],
+  "hooks": []
 }
 ```
 
-The coder can request `plugin("docs:lookup", {query:"lexer"})`. Rill shows the executable, arguments, tool and payload before launch. Approval permits the result to go back to the provider. One call is allowed per step. Each invocation starts a fresh process, negotiates MCP 2025-06-18 over newline-delimited JSON-RPC, calls the named tool and returns text. The server inherits PATH only. The host attempts to kill the server after 20 seconds. No remote transport, tool auto-discovery, OAuth, streaming progress or persistent session support yet.
+Publishers can sign a manifest with an existing OpenSSL-compatible signing key. Keep the private key outside the client and distributed package.
 
-## Operating limits
+```sh
+openssl dgst -sha256 -sign publisher-private.pem -out plugin.sig plugin.json
+openssl dgst -sha256 -verify publisher.pem -signature plugin.sig plugin.json
+```
 
-- Use a trusted checkout, trusted provider and dedicated development account. File names, selected source, prior summaries, skill text and tool results can leave the machine. Tracked files may include secrets even with filename exclusions. Review your checkout before running. Do not rely on the filters as a secrets scanner.
-- The CLI reads tracked UTF-8 files from the working tree, including uncommitted changes. It excludes hidden paths, common secret names, symlinks, hard-linked files and binaries. Files are capped at 128 KiB. The initial list includes up to 100 paths. The agent can list up to 5,000 and search the first 500 for up to 40 matches. Tool observations are truncated.
-- Edits use one exact match, or an empty match to create a new file. Up to 16 files can be pending. Failed JS steps roll back their proposed changes. The reviewer gets up to 50,000 diff characters and can read pending files. The full terminal preview is authoritative.
-- Existing contents are rechecked before writing. Multi-file writes are not transactional. Avoid concurrent writers or a checkout controlled by another process. Keep a clean Git checkpoint. Rejecting a preview discards it.
-- QuickJS resource controls apply to generated code. They are not an operating-system sandbox. MCP servers and test scripts run as your local user and can access files and networks independently. Never approve an unfamiliar executable or run tests from untrusted code. Local test failure leaves applied edits in place.
-- Event files remain until removed. Replay displays recorded metadata only. It cannot resume a run or reconstruct previous content.
+The signature authenticates the manifest, including its executable path or URL. It does not authenticate an installed executable or guarantee a server's behavior. Inspect and secure the executable separately. No automatic installation or marketplace is provided.
+
+## Discovery, calls and hooks
+
+Run `rill --tools` to approve and inspect the first tools/list page. Only listed policy names are available to the coder. Model-facing names use the form docs:lookup. Calls must be standalone. Approving a call shares its result with the provider. The client displays target, arguments and request before invocation.
+
+- Local stdio supports pinned 2025-06-18 and 2025-11-25 initialization with version and tool capability checks. It also supports stateless 2026-07-28 requests. The process receives a restricted environment. The executable still runs as your user.
+- For stateless HTTP use transport http, protocol 2026-07-28 and a full target URL. Optional RILL_MCP_TOKEN goes to that configured target. Prefer HTTPS. The adapter accepts JSON or simple SSE responses that terminate. No OAuth, automatic version fallback or persistent connections.
+- Hooks are opt-in. Put before_run, before_apply or after_apply in both hooks and tools. The named tool receives an empty object. Every invocation requires approval. Declining a pre-hook blocks the action. An after_apply failure cannot undo completed edits.
+- Read-only and demo sessions disable plugin execution. A missing or invalid signature leaves the extension disabled. Hooks therefore are not an organization-wide enforcement mechanism.
+
+See the [MCP protocol changes](https://modelcontextprotocol.io/specification/2026-07-28/changelog) for the distinction between initialized and stateless requests.
